@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // The "Today" screen. It answers four questions, top to bottom:
 // what is my goal, what is suggested today and why, is my watch sending
@@ -150,11 +150,34 @@ export default function Home() {
 
   const query = useCallback(() => `mode=${demo ? "demo" : "real"}&today=${localDate()}`, [demo]);
 
+  // The mode lives in the address (?mode=demo), so the browser's Back button
+  // moves between the demo and your data, and a demo link opens the demo.
+  const demoNow = useRef(false);
+  demoNow.current = demo;
+  useEffect(() => {
+    const fromAddress = () => setDemo(new URLSearchParams(window.location.search).get("mode") === "demo");
+    fromAddress();
+    window.addEventListener("popstate", fromAddress);
+    return () => window.removeEventListener("popstate", fromAddress);
+  }, []);
+  function switchMode(next) {
+    setEditing(false);
+    setAdjusting(false);
+    if (next === demo) return;
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set("mode", "demo"); else url.searchParams.delete("mode");
+    window.history.pushState(null, "", url);
+    setDemo(next);
+  }
+
   const load = useCallback(async () => {
     try {
       const response = await fetch(`/api/overview?${query()}`, { cache: "no-store" });
       if (!response.ok) throw new Error();
-      setData(await response.json());
+      const next = await response.json();
+      // A slow answer for the mode just left must not replace the new mode's data.
+      if (next.demo !== demoNow.current) return;
+      setData(next);
       setOffline(false);
       setTick(0);
     } catch {
@@ -221,7 +244,9 @@ export default function Home() {
     if (saved) setMeal({ kcal: "", label: "" });
   }
 
-  if (!data) {
+  // Until data for the chosen mode arrives, never draw the other mode's data:
+  // demo data has no watch section, and drawing it as real data crashed the page.
+  if (!data || data.demo !== demo) {
     return <main className="sa"><p className="empty">{offline ? "Dashboard offline. Retrying." : "Loading your plan."}</p></main>;
   }
 
@@ -235,8 +260,8 @@ export default function Home() {
   return (
     <main className="sa" id="main">
       <div className="sa-mode" role="group" aria-label="Which data to show">
-        <button type="button" aria-pressed={!demo} onClick={() => { setDemo(false); setEditing(false); setAdjusting(false); }}>Your data</button>
-        <button type="button" aria-pressed={demo} onClick={() => { setDemo(true); setEditing(false); setAdjusting(false); }}>View demo</button>
+        <button type="button" aria-pressed={!demo} onClick={() => switchMode(false)}>Your data</button>
+        <button type="button" aria-pressed={demo} onClick={() => switchMode(true)}>View demo</button>
         {demo && <button type="button" className="text-button" disabled={busy} onClick={() => send("/api/demo/reset", "POST")}>Reset demo</button>}
       </div>
       {demo && (
